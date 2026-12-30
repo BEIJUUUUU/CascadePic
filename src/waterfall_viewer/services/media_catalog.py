@@ -108,7 +108,7 @@ def _read_image_item(path: Path) -> MediaItem | None:
         height=size.height(),
         file_size=stat.st_size,
         kind=MediaKind.IMAGE,
-        created_ns=stat.st_ctime_ns,
+        created_ns=getattr(stat, "st_birthtime_ns", stat.st_ctime_ns),
         modified_ns=stat.st_mtime_ns,
     )
 
@@ -118,8 +118,10 @@ def _read_video_item(
     ffprobe: str | None,
     should_cancel: Callable[[], bool] | None,
 ) -> MediaItem | None:
-    metadata = probe_video(path, ffprobe, should_cancel) if ffprobe is not None else None
-    if ffprobe is not None and metadata is None:
+    # The portable build ships ffmpeg, not necessarily ffprobe. Probe via
+    # either backend, retaining a playable entry if metadata is unavailable.
+    metadata = probe_video(path, ffprobe, should_cancel)
+    if should_cancel is not None and should_cancel():
         return None
     try:
         stat = path.stat()
@@ -132,6 +134,6 @@ def _read_video_item(
         file_size=stat.st_size,
         kind=MediaKind.VIDEO,
         duration_ms=metadata.duration_ms if metadata else 0,
-        created_ns=stat.st_ctime_ns,
+        created_ns=getattr(stat, "st_birthtime_ns", stat.st_ctime_ns),
         modified_ns=stat.st_mtime_ns,
     )

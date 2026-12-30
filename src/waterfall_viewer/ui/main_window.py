@@ -4,28 +4,22 @@ from collections import OrderedDict
 from contextlib import suppress
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QSize, Qt, QThreadPool
+from PySide6.QtCore import QPoint, Qt, QThreadPool
 from PySide6.QtGui import (
     QAction,
     QCloseEvent,
     QIcon,
     QImage,
-    QKeySequence,
     QMoveEvent,
     QMovie,
     QResizeEvent,
 )
 from PySide6.QtWidgets import (
-    QComboBox,
     QFileDialog,
-    QHBoxLayout,
-    QLabel,
     QMainWindow,
     QMessageBox,
-    QSizePolicy,
-    QSlider,
     QStackedWidget,
-    QToolBar,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -46,6 +40,7 @@ from waterfall_viewer.services.shell_integration import (
     uninstall as uninstall_context_menu,
 )
 from waterfall_viewer.ui.floating_buttons import FloatingCloseButton, FloatingNavButton
+from waterfall_viewer.ui.gallery_header import ElidedLabel, GalleryHeader, Welcome
 from waterfall_viewer.ui.image_canvas import ImageCanvas
 from waterfall_viewer.ui.video_player import VideoPlayer
 from waterfall_viewer.ui.waterfall_view import WaterfallView
@@ -62,6 +57,9 @@ class MainWindow(QMainWindow):
         super().__init__()
         self._images: list[Path] = []
         self._current_index = -1
+        self._folder: Path | None = None
+        self._album_summary = ""
+        self.setAcceptDrops(True)
         self._folder_items: list[MediaItem] = []
         self._item_by_path: dict[Path, MediaItem] = {}
         self._scan_generation = 0
@@ -116,168 +114,88 @@ class MainWindow(QMainWindow):
         self._viewer_next_button.clicked.connect(self.show_next)
         self._viewer_next_button.hide()
 
-        self._status_label = QLabel("打开媒体文件或文件夹开始浏览")
-        self.statusBar().addPermanentWidget(self._status_label, 1)
-        self._create_toolbar()
-
-    def _icon(self, name: str) -> QIcon:
-        path = Path(__file__).parent.parent / "resources" / "icons" / f"{name}.svg"
-        return QIcon(str(path))
-
-    def _chip(self, *widgets: QWidget) -> QWidget:
-        """Group related controls on a rounded tinted background."""
-        container = QWidget()
-        container.setObjectName("toolbarChip")
-        layout = QHBoxLayout(container)
-        layout.setContentsMargins(10, 4, 8, 4)
-        layout.setSpacing(8)
-        for widget in widgets:
-            layout.addWidget(widget)
-        return container
-
-    def _label(self, text: str) -> QLabel:
-        label = QLabel(text)
-        label.setObjectName("toolbarLabel")
-        return label
-
-    def _create_toolbar(self) -> None:
-        toolbar = QToolBar("浏览工具", self)
-        toolbar.setObjectName("mainToolbar")
-        toolbar.setMovable(False)
-        toolbar.setFloatable(False)
-        toolbar.setIconSize(QSize(20, 20))
-        toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.addToolBar(toolbar)
-
-        # --- Primary actions: labelled, because they start the workflow ---
-        open_action = QAction("打开媒体", self)
-        open_action.setIcon(self._icon("image_open"))
-        open_action.setToolTip("打开媒体文件  Ctrl+O")
-        open_action.setShortcut(QKeySequence.StandardKey.Open)
-        open_action.triggered.connect(self.choose_image)
-        toolbar.addAction(open_action)
-
-        folder_action = QAction("打开文件夹", self)
-        folder_action.setIcon(self._icon("folder_open"))
-        folder_action.setToolTip("打开整个文件夹  Ctrl+Shift+O")
-        folder_action.setShortcut("Ctrl+Shift+O")
-        folder_action.triggered.connect(self.choose_folder)
-        toolbar.addAction(folder_action)
-
-        toolbar.addSeparator()
-
-        # --- Sort order ---
-        self._sort_combo = QComboBox()
-        self._sort_combo.addItem("名称", SortMode.NAME)
-        self._sort_combo.addItem("修改时间", SortMode.MODIFIED)
-        self._sort_combo.addItem("创建时间", SortMode.CREATED)
-        self._sort_combo.setToolTip("排序方式（与资源管理器一致）")
+        self._status_label = ElidedLabel("statusText")
+        self._status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.statusBar().setSizeGripEnabled(False)
+        self.statusBar().addWidget(self._status_label, 1)
+        self.statusBar().hide()
+        self._header = GalleryHeader(self)
+        self.addToolBar(self._header)
+        self._sort_combo = self._header.sort_combo
+        self._thumbnail_slider = self._header.size_slider
         self._sort_combo.currentIndexChanged.connect(self._apply_current_sort)
-        # QToolBar lays widgets out through the QAction returned by addWidget,
-        # so visibility must be toggled on that action, not on the widget.
-        self._waterfall_only: list[QAction] = []
-        sort_chip = self._chip(self._label("排序"), self._sort_combo)
-        self._waterfall_only.append(toolbar.addWidget(sort_chip))
-        self._waterfall_only.append(toolbar.addSeparator())
-
-        # --- Thumbnail size ---
-        self._thumbnail_slider = QSlider(Qt.Orientation.Horizontal)
-        self._thumbnail_slider.setRange(120, 480)
-        self._thumbnail_slider.setSingleStep(20)
-        self._thumbnail_slider.setPageStep(40)
-        self._thumbnail_slider.setValue(232)
-        self._thumbnail_slider.setFixedWidth(118)
-        self._thumbnail_slider.setToolTip("缩略图大小")
-        self._thumbnail_slider.valueChanged.connect(self.waterfall.set_thumbnail_width)
-        self._waterfall_only.append(
-            toolbar.addWidget(self._chip(self._label("大小"), self._thumbnail_slider))
-        )
-
-        spacer = QWidget()
-        spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        toolbar.addWidget(spacer)
-
-        # --- Shell integration toggle (always available) ---
-        self._context_menu_action = QAction("右键集成", self)
-        self._context_menu_action.setIcon(self._icon("context_menu"))
-        self._context_menu_action.setCheckable(True)
+        self._header.direction.clicked.connect(self._apply_current_sort)
+        self._context_menu_action = self._header.shell_action
         self._context_menu_action.setChecked(is_context_menu_installed())
         self._update_context_menu_tooltip()
         self._context_menu_action.triggered.connect(self._toggle_context_menu)
-        toolbar.addAction(self._context_menu_action)
 
-        clear_cache_action = QAction("清缓存", self)
-        clear_cache_action.setIcon(self._icon("delete"))
-        clear_cache_action.setToolTip("清理缩略图与内存缓存")
-        clear_cache_action.triggered.connect(self.clear_thumbnail_cache)
-        toolbar.addAction(clear_cache_action)
+        self._welcome = Welcome(self.waterfall.viewport())
+        self._welcome.folder.clicked.connect(self.choose_folder)
+        self._welcome.file.clicked.connect(self.choose_image)
+        layout = QVBoxLayout(self.waterfall.viewport())
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self._welcome)
+        self._refresh_header()
+        back = QAction("返回瀑布流", self)
+        back.setShortcut(Qt.Key.Key_Escape)
+        back.triggered.connect(self.show_waterfall)
+        self.addAction(back)
+        self._space = QAction("播放或暂停", self)
+        self._space.setShortcut(Qt.Key.Key_Space)
+        self._space.triggered.connect(self.video_player.toggle_play)
+        self._space.setEnabled(False)
+        self.addAction(self._space)
 
-        # --- Viewer-only controls, hidden on the waterfall page ---
-        self._viewer_separator = toolbar.addSeparator()
+    def _refresh_header(self) -> None:
+        page = self._pages.currentWidget()
+        viewer = page is not self.waterfall
+        empty = not self._folder_items
+        self._header.set_page(viewer=viewer, photo=page is self.canvas, empty=empty)
+        self._welcome.setVisible(not viewer and empty)
+        self.statusBar().setVisible(viewer or bool(self._scan_workers))
+        if viewer and 0 <= self._current_index < len(self._images):
+            file = self._images[self._current_index]
+            name = file.name
+            details = (
+                f"{self._current_index + 1} / {len(self._images)}   ·   {file.suffix[1:].upper()}"
+            )
+            location = str(file)
+        else:
+            folder = self._folder
+            name = (folder.name or str(folder)) if folder else "CascadePic"
+            details = self._album_summary
+            location = str(folder or "")
+            if empty:
+                self._welcome.title.setText("这里还没有照片或视频" if folder else "流瀑看图")
+                self._welcome.hint.setText(
+                    "试试其他文件夹，或直接拖入媒体文件"
+                    if folder
+                    else "将文件夹、图片或视频拖到这里"
+                )
+        self._header.title.setText(name)
+        self._header.title.setToolTip(location)
+        self._header.subtitle.setText(details)
+        self._status_label.setToolTip(location)
 
-        self._viewer_actions: list[QAction] = []
+    @staticmethod
+    def _drop_target(data) -> Path | None:
+        urls = data.urls()
+        if len(urls) != 1 or not urls[0].isLocalFile():
+            return None
+        path = Path(urls[0].toLocalFile())
+        return path if path.is_dir() or is_supported_media(path) else None
 
-        previous_action = QAction("上一张", self)
-        previous_action.setIcon(self._icon("previous"))
-        previous_action.setToolTip("上一张  ← / 滚轮向上")
-        previous_action.setShortcut(Qt.Key.Key_Left)
-        previous_action.triggered.connect(self.show_previous)
-        toolbar.addAction(previous_action)
-        self._viewer_actions.append(previous_action)
+    def dragEnterEvent(self, event) -> None:  # noqa: N802
+        if self._drop_target(event.mimeData()) is not None:
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
 
-        next_action = QAction("下一张", self)
-        next_action.setIcon(self._icon("next"))
-        next_action.setToolTip("下一张  → / 滚轮向下")
-        next_action.setShortcut(Qt.Key.Key_Right)
-        next_action.triggered.connect(self.show_next)
-        toolbar.addAction(next_action)
-        self._viewer_actions.append(next_action)
-
-        toolbar.addSeparator()
-
-        fit_action = QAction("适应", self)
-        fit_action.setIcon(self._icon("fit"))
-        fit_action.setToolTip("适应窗口  F")
-        fit_action.setShortcut("F")
-        fit_action.triggered.connect(self.canvas.fit_to_window)
-        toolbar.addAction(fit_action)
-        self._viewer_actions.append(fit_action)
-
-        actual_action = QAction("原始", self)
-        actual_action.setIcon(self._icon("actual"))
-        actual_action.setToolTip("原始像素大小  1")
-        actual_action.setShortcut("1")
-        actual_action.triggered.connect(self.canvas.actual_size)
-        toolbar.addAction(actual_action)
-        self._viewer_actions.append(actual_action)
-
-        zoom_out_action = QAction("缩小", self)
-        zoom_out_action.setIcon(self._icon("zoom_out"))
-        zoom_out_action.setToolTip("缩小  Ctrl+- / 右键+滚轮")
-        zoom_out_action.setShortcut(QKeySequence.StandardKey.ZoomOut)
-        zoom_out_action.triggered.connect(lambda: self.canvas.zoom(1 / 1.2))
-        toolbar.addAction(zoom_out_action)
-        self._viewer_actions.append(zoom_out_action)
-
-        zoom_in_action = QAction("放大", self)
-        zoom_in_action.setIcon(self._icon("zoom_in"))
-        zoom_in_action.setToolTip("放大  Ctrl++ / 右键+滚轮")
-        zoom_in_action.setShortcut(QKeySequence.StandardKey.ZoomIn)
-        zoom_in_action.triggered.connect(lambda: self.canvas.zoom(1.2))
-        toolbar.addAction(zoom_in_action)
-        self._viewer_actions.append(zoom_in_action)
-
-        fullscreen_action = QAction("全屏", self)
-        fullscreen_action.setShortcut(Qt.Key.Key_F11)
-        fullscreen_action.triggered.connect(self.toggle_fullscreen)
-        self.addAction(fullscreen_action)
-
-        close_viewer_action = QAction("返回瀑布流", self)
-        close_viewer_action.setShortcut(Qt.Key.Key_Escape)
-        close_viewer_action.triggered.connect(self.show_waterfall)
-        self.addAction(close_viewer_action)
-
-        self._set_viewer_actions_visible(False)
+    def dropEvent(self, event) -> None:  # noqa: N802
+        path = self._drop_target(event.mimeData())
+        if path is not None and self.open_input(path):
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
 
     def choose_image(self) -> None:
         filters = (
@@ -301,7 +219,8 @@ class MainWindow(QMainWindow):
 
     def open_folder(self, folder: Path) -> None:
         folder = folder.expanduser().resolve()
-        self._status_label.setText(f"正在扫描：{folder}")
+        self.statusBar().show()
+        self._status_label.setText(f"正在扫描：{folder.name or folder}")
         self._start_folder_scan(folder, selected_path=None)
 
     def _start_folder_scan(self, folder: Path, selected_path: Path | None) -> None:
@@ -329,37 +248,46 @@ class MainWindow(QMainWindow):
         if generation != self._scan_generation:
             return
 
-        items = sort_media_items(items, self._current_sort_mode())
+        self._folder = folder
+        items = self._sorted(items)
         self._folder_items = items
+        videos = sum(item.is_video for item in items)
+        self._album_summary = "   ·   ".join(
+            label
+            for count, label in [
+                (len(items) - videos, f"{len(items) - videos} 张图片"),
+                (videos, f"{videos} 个视频"),
+            ]
+            if count
+        )
         self._item_by_path = {item.path: item for item in items}
         self._images = [item.path for item in items]
-        # Drop an in-flight decode only when the file it was decoding is no
-        # longer part of the listing (e.g. the folder changed). Cancelling
-        # unconditionally would discard the decode open_path() just started.
-        if self._pending_image_path is not None and self._pending_image_path not in self._images:
-            self._cancel_image_loads()
         self.waterfall.set_items(items)
         folder_label = folder or (items[0].path.parent if items else "当前文件夹")
 
-        if selected_path is not None and selected_path in self._images:
+        if (
+            selected_path is not None
+            and selected_path in self._images
+            and self._pages.currentWidget() is not self.waterfall
+        ):
             self._current_index = self._images.index(selected_path)
             selected_item = items[self._current_index]
             details = f"{selected_item.width} × {selected_item.height}"
             if selected_item.is_video and selected_item.duration_ms:
                 details += f"    {format_duration(selected_item.duration_ms)}"
-            self._status_label.setText(
-                f"{self._current_index + 1} / {len(items)}    {details}    {selected_path}"
-            )
+            self._status_label.setText(details)
             self._update_viewer_controls()
             self._position_viewer_controls()
             return
 
         self._current_index = -1
+        self._cancel_image_loads()
         self.video_player.stop()
         self._stop_movie()
+        self.canvas.clear_image()
         self._set_current_page(self.waterfall)
         self.setWindowTitle(f"{folder_label} — CascadePic 流瀑看图")
-        self._status_label.setText(f"共 {len(items)} 个媒体文件    {folder_label}")
+        self._status_label.setText(f"共 {len(items)} 个媒体文件")
 
     def _folder_scan_failed(self, generation: int, error: str) -> None:
         self._scan_workers.pop(generation, None)
@@ -386,6 +314,7 @@ class MainWindow(QMainWindow):
         except Exception as error:  # noqa: BLE001 - report any failure to the user
             self._context_menu_action.setChecked(not checked)
             self._show_error(f"右键菜单操作失败：\n{error}")
+        self.statusBar().show()
         self._update_context_menu_tooltip()
 
     def _update_context_menu_tooltip(self) -> None:
@@ -400,6 +329,8 @@ class MainWindow(QMainWindow):
             self._show_error(f"不支持或不存在的媒体文件：\n{path}")
             return False
 
+        self._folder = path.parent
+        self._album_summary = ""
         self._folder_items = []
         self._item_by_path = {}
         self._images = [path]
@@ -421,21 +352,19 @@ class MainWindow(QMainWindow):
 
         path = self._images[self._current_index]
         if is_supported_video(path):
+            self._cancel_image_loads()
             self._stop_movie()
             if not self.video_player.open(path):
                 self._show_error(f"无法播放视频，请确认 VLC 可用：\n{path}")
                 return False
+            self.canvas.clear_image()
             self._set_current_page(self.video_player)
             self.setWindowTitle(f"{path.name} — CascadePic 流瀑看图")
             item = self._item_by_path.get(path)
-            duration = (
-                f"    {format_duration(item.duration_ms)}"
-                if item is not None and item.duration_ms
-                else ""
-            )
-            self._status_label.setText(
-                f"{self._current_index + 1} / {len(self._images)}{duration}    {path}"
-            )
+            details = f"{item.width} × {item.height}" if item else "正在读取视频信息…"
+            if item and item.duration_ms:
+                details += f"    {format_duration(item.duration_ms)}"
+            self._status_label.setText(details)
             return True
 
         if not is_supported_image(path):
@@ -490,10 +419,7 @@ class MainWindow(QMainWindow):
             self.canvas.update_frame(image)
         frame_count = movie.frameCount()
         frame_text = f"{frame + 1}/{frame_count}" if frame_count > 0 else str(frame + 1)
-        self._status_label.setText(
-            f"{self._current_index + 1} / {len(self._images)}    GIF 帧 {frame_text}    "
-            f"{image.width()} × {image.height()}    {self._movie_path}"
-        )
+        self._status_label.setText(f"GIF 帧 {frame_text}    {image.width()} × {image.height()}")
 
     def _movie_error(self, movie: QMovie, _error) -> None:
         if movie is self._movie and self._movie_path is not None:
@@ -538,10 +464,7 @@ class MainWindow(QMainWindow):
             return
         self._cache_full_image(path_str, image)
         self.canvas.set_image(image)
-        self._status_label.setText(
-            f"{self._current_index + 1} / {len(self._images)}    "
-            f"{image.width()} × {image.height()}    {self._images[self._current_index]}"
-        )
+        self._status_label.setText(f"{image.width()} × {image.height()}")
 
     def _cache_full_image(self, path_str: str, image: QImage) -> None:
         size = max(1, image.sizeInBytes())
@@ -570,6 +493,11 @@ class MainWindow(QMainWindow):
         data = self._sort_combo.currentData()
         return data if isinstance(data, SortMode) else SortMode(data)
 
+    def _sorted(self, items: list[MediaItem]) -> list[MediaItem]:
+        return sort_media_items(
+            items, self._current_sort_mode(), descending=self._header.direction.isChecked()
+        )
+
     def _apply_current_sort(self, _index: int = -1) -> None:
         if not self._folder_items:
             return
@@ -578,37 +506,24 @@ class MainWindow(QMainWindow):
             if 0 <= self._current_index < len(self._images)
             else None
         )
-        self._folder_items = sort_media_items(self._folder_items, self._current_sort_mode())
+        self._folder_items = self._sorted(self._folder_items)
         self._images = [item.path for item in self._folder_items]
         if current_path in self._images:
             self._current_index = self._images.index(current_path)
-        self.waterfall.set_items(self._folder_items)
+        self.waterfall.reorder(self._folder_items)
 
     def _set_current_page(self, page: QWidget) -> None:
         self._pages.setCurrentWidget(page)
         self._update_viewer_controls()
         self._position_viewer_controls()
 
-    def _set_viewer_actions_visible(self, visible: bool) -> None:
-        """Swap toolbar between waterfall layout controls and viewer controls."""
-        for action in getattr(self, "_viewer_actions", []):
-            action.setVisible(visible)
-        separator = getattr(self, "_viewer_separator", None)
-        if separator is not None:
-            separator.setVisible(visible)
-        # Sort order and thumbnail size only affect the waterfall page.
-        for action in getattr(self, "_waterfall_only", []):
-            action.setVisible(not visible)
-        toolbar = self.findChild(QToolBar, "mainToolbar")
-        if toolbar is not None:
-            toolbar.updateGeometry()
-
     def _update_viewer_controls(self) -> None:
         if not hasattr(self, "_viewer_close_button"):
             return
         is_viewer = self._pages.currentWidget() is not self.waterfall
         self._viewer_close_button.setVisible(is_viewer)
-        self._set_viewer_actions_visible(is_viewer)
+        self._space.setEnabled(self._pages.currentWidget() is self.video_player)
+        self._refresh_header()
         show_navigation = is_viewer and len(self._images) > 1
         self._viewer_previous_button.setVisible(show_navigation)
         self._viewer_next_button.setVisible(show_navigation)
@@ -641,16 +556,18 @@ class MainWindow(QMainWindow):
             self.show_next()
 
     def show_waterfall(self) -> None:
+        self._cancel_image_loads()
         self.video_player.stop()
         self._stop_movie()
         self._set_current_page(self.waterfall)
+        self.canvas.clear_image()
         if not self._folder_items:
             self.setWindowTitle("CascadePic 流瀑看图")
             self._status_label.setText("打开媒体文件或文件夹开始浏览")
             return
         folder = self._folder_items[0].path.parent
         self.setWindowTitle(f"{folder} — CascadePic 流瀑看图")
-        self._status_label.setText(f"共 {len(self._folder_items)} 个媒体文件    {folder}")
+        self._status_label.setText(f"共 {len(self._folder_items)} 个媒体文件")
 
     def show_previous(self) -> None:
         if not self._images:
@@ -668,6 +585,7 @@ class MainWindow(QMainWindow):
         self._status_label.setText(message)
 
     def clear_thumbnail_cache(self) -> None:
+        self.statusBar().show()
         removed = self.waterfall.clear_thumbnail_cache()
         self._image_cache.clear()
         self._image_cache_bytes = 0
@@ -685,7 +603,7 @@ class MainWindow(QMainWindow):
 
     def changeEvent(self, event) -> None:  # noqa: N802 - Qt API name
         super().changeEvent(event)
-        if hasattr(self, "_viewer_close_button"):
+        if hasattr(self, "_space"):
             if self.isMinimized() or not self.isVisible():
                 self._viewer_close_button.hide()
                 self._viewer_previous_button.hide()

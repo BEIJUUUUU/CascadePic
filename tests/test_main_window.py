@@ -96,3 +96,67 @@ def test_viewer_close_button_replaces_waterfall_toolbar_action(qtbot) -> None:
 
     window.show_waterfall()
     assert window._viewer_close_button.isHidden()
+
+
+def test_created_default_direction_and_navigation_follow_gallery(qtbot, tmp_path):
+    from waterfall_viewer.services.media_sort import SortMode
+
+    win = MainWindow()
+    qtbot.addWidget(win)
+    assert win._current_sort_mode() is SortMode.CREATED
+    assert win._header.direction.isChecked()
+    first = MediaItem(tmp_path / "01.png", 20, 30, created_ns=10)
+    second = MediaItem(tmp_path / "02.png", 30, 20, created_ns=30)
+    win._folder_scan_finished(win._scan_generation, [first, second])
+    assert win.waterfall.items == (second, first)
+    win._current_index = 0
+    win._header.direction.click()
+    assert win.waterfall.items == (first, second)
+    assert win._images == [first.path, second.path]
+    assert win._current_index == 1
+    win._sort_combo.setCurrentIndex(win._sort_combo.findData(SortMode.NAME.value))
+    assert win._current_sort_mode() is SortMode.NAME
+    assert not win._header.direction.isChecked()
+    win._sort_combo.setCurrentIndex(0)
+    assert win._header.direction.isChecked()
+    assert win.waterfall.items == (second, first)
+
+
+def test_drop_folder_and_single_local_photo(qtbot, tmp_path):
+    from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
+    from PySide6.QtGui import QDragEnterEvent, QDropEvent
+    from PySide6.QtWidgets import QApplication
+
+    win = MainWindow()
+    qtbot.addWidget(win)
+    win.show()
+    assert win._welcome.isVisible()
+    photo = tmp_path / "test.png"
+    _write_image(photo, "teal")
+    data = QMimeData()
+    data.setUrls([QUrl("https://example.com/test.png")])
+    assert win._drop_target(data) is None
+    data.setUrls([QUrl.fromLocalFile(str(tmp_path)), QUrl.fromLocalFile(str(photo))])
+    assert win._drop_target(data) is None
+    for path in (tmp_path, photo):
+        data.setUrls([QUrl.fromLocalFile(str(path))])
+        args = (
+            Qt.DropAction.CopyAction,
+            data,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        enter = QDragEnterEvent(QPoint(10, 10), *args)
+        QApplication.sendEvent(win, enter)
+        assert enter.isAccepted()
+        drop = QDropEvent(QPointF(10, 10), *args)
+        QApplication.sendEvent(win, drop)
+        assert drop.isAccepted()
+        qtbot.waitUntil(lambda: not win._scan_workers)
+        assert win._images == [photo]
+        assert not win._welcome.isVisible()
+    qtbot.waitUntil(win.canvas.has_image)
+    assert win._header.title.text() == photo.name
+    assert win._viewer_close_button.isVisible()
+    win.show_waterfall()
+    assert win._header.title.text() == tmp_path.name

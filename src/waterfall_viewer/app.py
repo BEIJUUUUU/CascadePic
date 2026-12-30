@@ -7,7 +7,7 @@ from contextlib import suppress
 from pathlib import Path
 
 from PySide6.QtCore import QTimer
-from PySide6.QtGui import QColor, QIcon, QPalette
+from PySide6.QtGui import QColor, QFont, QIcon, QPalette
 from PySide6.QtWidgets import QApplication
 
 
@@ -39,9 +39,29 @@ def _apply_palette(app: QApplication) -> None:
 
 
 def _apply_stylesheet(app: QApplication) -> None:
-    stylesheet = Path(__file__).parent / "resources" / "styles" / "fluent_light.qss"
+    font = QFont()
+    font.setFamilies(
+        [
+            "SF Pro Text",
+            "Segoe UI Variable Text",
+            "Segoe UI",
+            "PingFang SC",
+            "MiSans",
+            "Noto Sans SC",
+            "Microsoft YaHei UI",
+        ]
+    )
+    font.setPixelSize(14)
+    font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+    app.setFont(font)
+    resources = Path(__file__).parent / "resources"
+    stylesheet = resources / "styles" / "fluent_light.qss"
     with suppress(OSError):
-        app.setStyleSheet(stylesheet.read_text(encoding="utf-8"))
+        app.setStyleSheet(
+            stylesheet.read_text(encoding="utf-8").replace(
+                "@icons", (resources / "icons").as_posix()
+            )
+        )
 
 
 def _parse_args(

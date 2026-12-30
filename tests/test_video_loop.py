@@ -3,16 +3,14 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from waterfall_viewer.ui import video_player
 from waterfall_viewer.ui.video_player import VideoPlayer
 
-# Import the state enum through the app's own (optional) vlc module: importing
-# vlc directly would fail on CI runners that have no libvlc.dll.
-_vlc = video_player.vlc
-_VLC_AVAILABLE = _vlc is not None
+STATES = SimpleNamespace(Ended="ended", Error="error", Playing="playing", Stopped="stopped")
 
 
 class FakePlayer:
@@ -42,12 +40,17 @@ class FakePlayer:
         self.calls.append("nsobject")
 
     def play(self) -> int:
+        # VLC 3 accepts play() at EOF but remains in Ended until stop().
+        if self._state == STATES.Ended:
+            return 0
+        self._state = STATES.Playing
         self.restarts += 1
         self.playing = True
         self.calls.append("play")
         return 0
 
     def stop(self) -> None:
+        self._state = STATES.Stopped
         self.calls.append("stop")
         self.playing = False
 
@@ -62,7 +65,7 @@ class FakePlayer:
         return 10_000
 
     def get_time(self) -> int:
-        return 0
+        return self.time
 
     def set_time(self, value: int) -> None:
         self.time = value
@@ -86,42 +89,53 @@ class FakeInstance:
         return path
 
 
-@pytest.fixture()
-def _real_vlc_state(monkeypatch):
-    """Point the app's vlc at the real module for tests that need State."""
-    if _VLC_AVAILABLE:
-        monkeypatch.setattr(video_player, "vlc", _vlc)
-    yield
+@pytest.fixture(autouse=True)
+def _fake_states(monkeypatch):
+    monkeypatch.setattr(video_player, "vlc", SimpleNamespace(State=STATES))
 
 
-@pytest.mark.skipif(not _VLC_AVAILABLE, reason="libvlc not available on this runner")
-def test_loop_restarts_on_end(qtbot, _real_vlc_state) -> None:
-    instance = FakeInstance(video_player.vlc.State.Ended)
+def test_loop_restarts_on_end(qtbot) -> None:
+    instance = FakeInstance()
     player = VideoPlayer(vlc_instance=instance)
     qtbot.addWidget(player)
     player.open(Path("a.mp4"))
+    instance.player._state = STATES.Ended
     instance.player.playing = False
 
     player._update_progress()
 
     assert instance.player.restarts == 2  # initial play + loop restart
-    assert "time:0" in instance.player.calls
+    assert instance.player.get_state() == STATES.Playing
+    assert instance.player.calls[-2:] == ["stop", "play"]
     assert player._timer.isActive()
 
 
-@pytest.mark.skipif(not _VLC_AVAILABLE, reason="libvlc not available on this runner")
-def test_loop_disabled_stops_on_end(qtbot, _real_vlc_state) -> None:
-    instance = FakeInstance(video_player.vlc.State.Ended)
+def test_loop_disabled_stops_on_end(qtbot) -> None:
+    instance = FakeInstance()
     player = VideoPlayer(vlc_instance=instance)
     qtbot.addWidget(player)
     player.open(Path("a.mp4"))
     player.loop_button.setChecked(False)
+    instance.player._state = STATES.Ended
     instance.player.playing = False
 
     player._update_progress()
 
     assert instance.player.restarts == 1
     assert not player._timer.isActive()
+    player.toggle_play()
+    assert instance.player.playing
+
+
+def test_rounded_duration_does_not_disable_end_detection(qtbot) -> None:
+    instance = FakeInstance()
+    player = VideoPlayer(vlc_instance=instance)
+    qtbot.addWidget(player)
+    assert player.open(Path("a.mp4"))
+    instance.player.time = instance.player.get_length()
+    player._update_progress()
+    assert player._timer.isActive()
+    assert instance.player.restarts == 1
 
 
 def test_loop_toggle_updates_state(qtbot) -> None:

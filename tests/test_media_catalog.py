@@ -87,3 +87,17 @@ def test_scan_media_folder_mixes_images_and_videos(monkeypatch, tmp_path: Path) 
 
     assert [item.kind for item in items] == [MediaKind.IMAGE, MediaKind.VIDEO]
     assert items[1].duration_ms == 5_000
+
+
+def test_portable_build_probes_duration_without_ffprobe(tmp_path, monkeypatch):
+    path = tmp_path / "clip.mp4"
+    path.touch()
+    monkeypatch.setattr(media_catalog, "find_ffprobe", lambda: None)
+
+    def probe(file, executable, should_cancel):
+        assert file == path and executable is None
+        return VideoMetadata(720, 1280, 8300)
+
+    monkeypatch.setattr(media_catalog, "probe_video", probe)
+    (video,) = scan_media_folder(tmp_path)
+    assert (video.width, video.height, video.duration_ms) == (720, 1280, 8300)

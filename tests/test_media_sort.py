@@ -40,3 +40,34 @@ def test_created_sort_places_newest_first() -> None:
     result = sort_media_items(items, SortMode.CREATED)
 
     assert [item.path.name for item in result] == ["new.jpg", "old.jpg"]
+
+
+def test_sort_directions_and_natural_ties():
+    a = MediaItem(Path("2.png"), 640, 360, file_size=10, created_ns=30)
+    b = MediaItem(Path("10.JPG"), 400, 300, file_size=100, created_ns=30)
+    c = MediaItem(Path("3.jpg"), 100, 100, file_size=100, created_ns=10)
+    items = [b, c, a]
+    assert sort_media_items(items, SortMode.CREATED) == [a, b, c]
+    assert sort_media_items(items, SortMode.CREATED, descending=False) == [c, a, b]
+    assert sort_media_items(items, SortMode.SIZE) == [c, b, a]
+    assert sort_media_items(items, SortMode.PIXELS) == [a, b, c]
+    assert sort_media_items(items, SortMode.FORMAT) == [c, b, a]
+    assert sort_media_items(items, SortMode.NAME, descending=True) == [b, c, a]
+    assert items == [b, c, a]
+
+
+def test_duration_keeps_photos_and_unknown_lengths_last():
+    from waterfall_viewer.models.media_item import MediaKind
+
+    short = MediaItem(Path("b.mp4"), 90, 90, duration_ms=1000, kind=MediaKind.VIDEO)
+    long = MediaItem(Path("c.mp4"), 90, 90, duration_ms=5000, kind=MediaKind.VIDEO)
+    unknown = MediaItem(Path("d.mp4"), 90, 90, kind=MediaKind.VIDEO)
+    photo = _item("a.png")
+    items = [unknown, photo, short, long]
+    assert sort_media_items(items, SortMode.DURATION) == [long, short, photo, unknown]
+    assert sort_media_items(items, SortMode.DURATION, descending=False) == [
+        short,
+        long,
+        photo,
+        unknown,
+    ]

@@ -1,71 +1,25 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
   <defs>
-    <!-- Background: Clean, modern iOS/macOS/Fluent frosted dark glass & blue depth -->
-    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#0F172A"/>
-      <stop offset="100%" stop-color="#0284C7"/>
+    <linearGradient id="sky" x1="0.12" y1="0" x2="0.54" y2="0.65">
+      <stop stop-color="#ff787c"/><stop offset=".48" stop-color="#ffb16e"/><stop offset="1" stop-color="#ffedb8"/>
     </linearGradient>
-
-    <!-- Column 1 (Left: Cyan Flow) -->
-    <linearGradient id="col1" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#38BDF8"/>
-      <stop offset="100%" stop-color="#0284C7"/>
+    <linearGradient id="far" x1="0" y1="0" x2="1" y2=".4">
+      <stop stop-color="#7755e9"/><stop offset="1" stop-color="#e589dc"/>
     </linearGradient>
-
-    <!-- Column 2 (Center: White / Light Cascade) -->
-    <linearGradient id="col2" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="100%" stop-color="#BAE6FD"/>
+    <linearGradient id="near" x1="0" y1="0.85" x2="1" y2="0">
+      <stop stop-color="#3734cb"/><stop offset=".5" stop-color="#3664f5"/><stop offset="1" stop-color="#5bcaff"/>
     </linearGradient>
-
-    <!-- Column 3 (Right: Royal Blue Flow) -->
-    <linearGradient id="col3" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#60A5FA"/>
-      <stop offset="100%" stop-color="#2563EB"/>
+    <linearGradient id="fall" x1="0" y1="0" x2=".22" y2="1">
+      <stop stop-color="#fff"/><stop offset=".45" stop-color="#d6fcff"/><stop offset="1" stop-color="#54dcfc"/>
     </linearGradient>
-
-    <!-- Mountain Gradient -->
-    <linearGradient id="mount" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#0284C7"/>
-      <stop offset="100%" stop-color="#0F172A"/>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="white" stop-opacity=".66"/><stop offset="1" stop-color="white" stop-opacity="0"/>
     </linearGradient>
-
-    <!-- Clean, soft ambient shadow -->
-    <filter id="ambientShadow" x="-15%" y="-15%" width="130%" height="130%">
-      <feDropShadow dx="0" dy="16" stdDeviation="20" flood-color="#0284C7" flood-opacity="0.25"/>
-    </filter>
-
-    <filter id="pillShadow" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#0F172A" flood-opacity="0.30"/>
-    </filter>
   </defs>
-
-  <!-- Base Squircle -->
-  <rect x="32" y="32" width="448" height="448" rx="112" fill="url(#bg)" filter="url(#ambientShadow)"/>
-  <!-- Crisp highlight inner border -->
-  <rect x="33" y="33" width="446" height="446" rx="111" fill="none" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="2"/>
-
-  <!-- Left Column (Cascade Bar 1 - Lower offset) -->
-  <g filter="url(#pillShadow)">
-    <rect x="100" y="160" width="80" height="200" rx="40" fill="url(#col1)"/>
-    <!-- Minimal dot / circle inside -->
-    <circle cx="140" cy="204" r="14" fill="#FFFFFF" fill-opacity="0.9"/>
-  </g>
-
-  <!-- Center Column (Cascade Bar 2 - Tall / Hero with Mountain & Sun) -->
-  <g filter="url(#pillShadow)">
-    <!-- Main white card -->
-    <rect x="206" y="104" width="100" height="296" rx="50" fill="url(#col2)"/>
-    <!-- Clean Minimal Sun -->
-    <circle cx="256" cy="168" r="18" fill="#F59E0B"/>
-    <!-- Minimalist Geometric Mountain -->
-    <path d="M214 340 L 244 285 L 268 322 L 282 304 L 298 340 Z" fill="url(#mount)"/>
-  </g>
-
-  <!-- Right Column (Cascade Bar 3 - Medium offset with Play Triangle) -->
-  <g filter="url(#pillShadow)">
-    <rect x="332" y="136" width="80" height="232" rx="40" fill="url(#col3)"/>
-    <!-- Minimalist Play Icon for Video -->
-    <polygon points="368,236 384,248 368,260" fill="#FFFFFF" fill-opacity="0.95"/>
-  </g>
+  <path fill="url(#sky)" d="M16 256C16 60 44 16 195 16H317C468 16 496 60 496 256S468 496 317 496H195C44 496 16 452 16 256Z"/>
+  <circle cx="327" cy="141" r="59" fill="#fffdf1"/>
+  <path fill="url(#far)" d="M16.4 219L100 150Q136 119 173 151L324 273L259 419L62 350L16.1 256Z"/>
+  <path fill="url(#near)" d="M16 256C106 325 185 363 302 265L400 184Q431 158 460 180L495.5 207Q496 230 496 256C496 452 468 496 317 496H195C44 496 16 452 16 256Z"/>
+  <path fill="url(#fall)" d="M122 491C140 390 343 382 245 336C195 313 133 306 162 275C185 250 270 241 299 241C241 254 165 275 232 290C427 333 407 383 326 432C296 451 275 474 270 496H195Q151 496 122 491Z"/>
+  <path fill="none" stroke="url(#rim)" stroke-width="4" d="M19 256C19 63 47 19 195 19H317C465 19 493 63 493 256S465 493 317 493H195C47 493 19 449 19 256Z"/>
 </svg>

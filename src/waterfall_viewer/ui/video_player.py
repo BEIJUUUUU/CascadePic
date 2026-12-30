@@ -104,6 +104,7 @@ class VideoPlayer(QWidget):
         self.play_button.setIcon(self._icon_play)
         self.play_button.setIconSize(QSize(15, 15))
         self.play_button.setToolTip("播放 / 暂停 (Space)")
+        self.play_button.setAccessibleName("播放或暂停")
         self.position_slider = JumpSlider(Qt.Orientation.Horizontal)
         self.position_slider.setObjectName("positionSlider")
         self.position_slider.setRange(0, 1000)
@@ -129,7 +130,8 @@ class VideoPlayer(QWidget):
             QIcon(str(Path(__file__).parent.parent / "resources" / "icons" / "loop.svg"))
         )
         self.loop_button.setIconSize(QSize(18, 18))
-        self.loop_button.setToolTip("循环播放（播完自动重头）")
+        self.loop_button.setAccessibleName("循环播放")
+        self._set_loop(True)
         self.loop_button.setFixedSize(34, 34)
 
         controls_widget = QWidget()
@@ -151,13 +153,12 @@ class VideoPlayer(QWidget):
         layout.addWidget(controls_widget)
 
         self._timer = QTimer(self)
-        self._timer.setInterval(500)
+        self._timer.setInterval(150)
         self._timer.timeout.connect(self._update_progress)
         self.play_button.clicked.connect(self.toggle_play)
         self.loop_button.toggled.connect(self._set_loop)
         self.position_slider.sliderPressed.connect(self._begin_seek)
         self.position_slider.sliderReleased.connect(self._finish_seek)
-        self.position_slider.jumped.connect(self._seek_to_value)
         self.volume_slider.valueChanged.connect(self._set_volume)
         self._initialize_backend()
 
@@ -193,6 +194,7 @@ class VideoPlayer(QWidget):
     def _set_unavailable(self) -> None:
         self._instance = None
         self._player = None
+        self.loop_button.setEnabled(False)
         self.play_button.setEnabled(False)
         self.position_slider.setEnabled(False)
         self.volume_slider.setEnabled(False)
@@ -227,13 +229,37 @@ class VideoPlayer(QWidget):
         if self._player.is_playing():
             self._player.pause()
             self.play_button.setIcon(self._icon_play)
+        elif (
+            vlc is not None
+            and hasattr(self._player, "get_state")
+            and self._player.get_state() == vlc.State.Ended
+        ):
+            self._replay_ended()
         else:
             self._player.play()
             self.play_button.setIcon(self._icon_pause)
             self._timer.start()
 
+    def _replay_ended(self) -> None:
+        # VLC 3 stays Ended after set_time(0) + play(). Only reset at actual
+        # EOF; leaving an active video still uses the cancellable stop job.
+        try:
+            self._player.stop()
+            if self._player.play() == -1:
+                raise RuntimeError("play failed")
+        except Exception:
+            self._timer.stop()
+            self.play_button.setIcon(self._icon_play)
+            self.playback_error.emit("视频重播失败，请重新打开文件")
+            return
+        self.position_slider.setValue(0)
+        self.time_label.setText(f"0:00 / {format_duration(self._length_ms)}")
+        self.play_button.setIcon(self._icon_pause)
+        self._timer.start()
+
     def _reset_controls(self) -> None:
         self._timer.stop()
+        self._seeking = False
         self._length_ms = 0
         self.position_slider.setValue(0)
         self.time_label.setText("0:00 / 0:00")
@@ -346,12 +372,10 @@ class VideoPlayer(QWidget):
                     return
                 if state == vlc.State.Ended:
                     if self.loop_enabled:
-                        # Loop back to the start and keep playing seamlessly.
-                        with suppress(Exception):
-                            self._player.set_time(0)
-                            self._player.play()
+                        self._replay_ended()
                         return
                     self._timer.stop()
+                    self.position_slider.setValue(self.position_slider.maximum())
                     self.play_button.setIcon(self._icon_play)
                     return
             if self._length_ms <= 0:
@@ -361,9 +385,7 @@ class VideoPlayer(QWidget):
         except Exception:
             self._timer.stop()
             return
+        # Time can round up to duration before VLC reports Ended. Keep polling.
         if not self._seeking and duration > 0:
             self.position_slider.setValue(round(current / duration * 1000))
         self.time_label.setText(f"{format_duration(current)} / {format_duration(duration)}")
-        if duration > 0 and current >= duration:
-            self.play_button.setIcon(self._icon_play)
-            self._timer.stop()

@@ -31,7 +31,7 @@ WorkerKey = tuple[int, str, int]
 # --- Card painting constants -------------------------------------------------
 # Kept at module scope so painting allocates no colours, pens or paths per card
 # per frame; only the rounded-rect path is rebuilt (it depends on card size).
-_CARD_RADIUS = 12.0
+_CARD_RADIUS = 10.0
 _HAIRLINE_PEN = QPen(QColor(15, 23, 42, 26), 1)
 _ACCENT_HOVER_PEN = QPen(QColor(0, 120, 212, 170), 1.8)
 _ACCENT_ACTIVE_PEN = QPen(QColor(10, 132, 255, 235), 2.0)
@@ -53,9 +53,9 @@ def _shadow_colors(alphas: tuple[int, ...]) -> tuple[QColor, ...]:
     return tuple(colors)
 
 
-# (vertical offset, colour) applied in order: two layers at rest, three on hover.
-_SHADOW_REST = tuple(zip((3, 1), _shadow_colors((20, 11)), strict=True))
-_SHADOW_STRONG = tuple(zip((6, 3, 1), _shadow_colors((30, 22, 12)), strict=True))
+# (vertical offset, colour) applied in order: one layer at rest, three on hover.
+_SHADOW_REST = ((1, QColor(18, 24, 36, 12)),)
+_SHADOW_STRONG = tuple(zip((4, 2, 1), _shadow_colors((14, 12, 10)), strict=True))
 
 
 def _rounded_path(where: QRectF, radius: float) -> QPainterPath:
@@ -83,7 +83,9 @@ class WaterfallView(QAbstractScrollArea):
         self._column_bottoms: list[list[float]] = []
         self._column_target = 232
         self._column_width = 232.0
-        self._gap = 18
+        self._gap = 10
+        self._inset = 20
+        self.setFrameShape(QAbstractScrollArea.Shape.NoFrame)
         self._content_height = 0
         self._memory_cache_limit = max(1024 * 1024, memory_cache_bytes)
         self._memory_cache_bytes = 0
@@ -145,6 +147,11 @@ class WaterfallView(QAbstractScrollArea):
 
     def set_items(self, items: list[MediaItem]) -> None:
         self._reset_thumbnail_requests()
+        self.reorder(items)
+
+    def reorder(self, items: list[MediaItem]) -> None:
+        """Layout the same folder in a new order, retaining thumbnails keyed by path."""
+        self._active_index = self._hover_index = -1
         self._items = list(items)
         self._item_keys = {str(item.path) for item in items}
         self.verticalScrollBar().setValue(0)
@@ -194,7 +201,7 @@ class WaterfallView(QAbstractScrollArea):
         self._failed.clear()
 
     def _relayout(self) -> None:
-        available = max(1, self.viewport().width())
+        available = max(1, self.viewport().width() - self._inset * 2)
         column_count = max(1, (available + self._gap) // (self._column_target + self._gap))
         self._column_width = (available - self._gap * (column_count - 1)) / column_count
         heights = [float(self._gap)] * column_count
@@ -203,7 +210,7 @@ class WaterfallView(QAbstractScrollArea):
 
         for index, item in enumerate(self._items):
             column = min(range(column_count), key=heights.__getitem__)
-            x = column * (self._column_width + self._gap)
+            x = self._inset + column * (self._column_width + self._gap)
             image_height = max(1.0, self._column_width / item.aspect_ratio)
             rect = QRectF(x, heights[column], self._column_width, image_height)
             rects.append(rect)
@@ -225,7 +232,8 @@ class WaterfallView(QAbstractScrollArea):
         result: list[int] = []
         for indices, bottoms in zip(self._columns, self._column_bottoms, strict=True):
             position = bisect_left(bottoms, area.top())
-            for index in indices[position:]:
+            for offset in range(position, len(indices)):
+                index = indices[offset]
                 rect = self._rects[index]
                 if rect.top() > area.bottom():
                     break
@@ -236,12 +244,8 @@ class WaterfallView(QAbstractScrollArea):
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt API name
         painter = QPainter(self.viewport())
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        # Soft vertical wash reads calmer than a flat fill and keeps card
-        # shadows from looking muddy.
-        background = QLinearGradient(0, 0, 0, self.viewport().height())
-        background.setColorAt(0.0, QColor("#f7f8fa"))
-        background.setColorAt(1.0, QColor("#eef0f4"))
-        painter.fillRect(event.rect(), background)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.fillRect(event.rect(), QColor("#fafafc"))
 
         scroll_y = self.verticalScrollBar().value()
         visible = QRectF(0, scroll_y, self.viewport().width(), self.viewport().height())
@@ -272,7 +276,7 @@ class WaterfallView(QAbstractScrollArea):
         is_hovered = index == self._hover_index
         active = index == self._active_index
         highlighted = is_hovered or active
-        hover_lift = -3.0 if is_hovered and not active else 0.0
+        hover_lift = -1.0 if is_hovered and not active else 0.0
 
         card = rect.adjusted(0.5, 0.5, -0.5, -0.5)
         if hover_lift:
